@@ -139,7 +139,7 @@ def main(args):
 
     cosmicscorr = pd.read_csv(COSMICSCORR, sep=r'\s*,\s*', engine='python')
     cosmicscorr = cosmicscorr.rename(columns={'channel': 'channel_id'})
-    cosmicscorr.set_index(["channel_id"])
+    cosmicscorr.set_index(["channel_id"], inplace=True)
     cosmicscorr["mean_residual_ns"] = cosmicscorr["mean_residual_ns"]/1e3  #convert ns to us
 
     df = df.join( cosmicscorr[["mean_residual_ns"]], on=["channel_id"])
