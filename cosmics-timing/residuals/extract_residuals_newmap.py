@@ -20,6 +20,9 @@ corrections (checked for the v2r3 runs: their laser-only residuals equal the v2r
 Example (Run 1, as for v2r3):
   python extract_residuals_newmap.py -r 8461 -p Run_1 -t 300 \
       -f pmt_laser_timing_data_run08046_from8270-8304.csv
+Run 5 (as the run 13660 table, made in Feb 2026 with a track-level residual cut):
+  python extract_residuals_newmap.py -r 14025 -p Run_5 -t 300 \
+      -f pmt_laser_timing_data_run13660_from13670.csv --residual-range 0.03
 """
 import argparse
 import glob
@@ -53,16 +56,16 @@ def linear_model(x, intercept, slope):
 def fittime(y, t):
     if len(y) < 4 or len(t) < 4:
         print("Not enough data points for linear regression: y = %s, t = %s", y, t)
-        return 0, 0
+        return 0, 0, 0
     y_range = np.max(y) - np.min(y)
     slope0 = (np.max(t) - np.min(t)) / y_range if y_range != 0 else 0
     intercept0 = np.median(t) - slope0 * np.median(y)
     try:
         popt, _ = curve_fit(linear_model, y, t, p0=[intercept0, slope0])
-        return popt[0], popt[1]
+        return popt[0], popt[1], 1
     except Exception as e:
         print(e)
-        return 0, 0
+        return 0, 0, 0
 
 
 def residuals(tobs, y, a, b):
@@ -179,12 +182,19 @@ def main(args):
     print("Minimum quotas cut leaves {} tracks".format(len(meandf)))
 
     meandf["diff_time"] = meandf.apply(lambda x: getdiff(x.pmt_y, x.mean_time), axis=1)
-    meandf[["intercept", "slope"]] = meandf.apply(lambda x: fittime(x.pmt_y, x.mean_time), axis=1,
+    meandf[["intercept", "slope", "status"]] = meandf.apply(lambda x: fittime(x.pmt_y, x.mean_time), axis=1,
                                                   result_type="expand")
 
-    dfg = df.join(meandf[["intercept", "slope"]], on=["run", "event", "cryo", "flash_id"], how='inner')
+    dfg = df.join(meandf[["intercept", "slope", "status"]], on=["run", "event", "cryo", "flash_id"], how='inner')
     dfg["residuals"] = residuals(dfg.pmt_time, dfg.pmt_y, dfg.intercept, dfg.slope)
     dfg = dfg[(dfg.pmt_pe > PECUT)]
+    if args.residual_range:
+        ## as the run 13660 table (Feb 2026, from run 14025): drop the whole track if its fit
+        ## failed or any of its hits has |residual| >= range (us). Checked: 0.03 reproduces it.
+        key = ["run", "event", "cryo", "flash_id"]
+        bad = dfg[(dfg.status <= 0) | (dfg.residuals.abs() >= args.residual_range)].set_index(key).index.unique()
+        dfg = dfg[~dfg.set_index(key).index.isin(bad)]
+        print("Fit-status and max |residual| < {} us cuts drop {} tracks".format(args.residual_range, len(bad)))
     print("Flash-tracks used for the computation of residuals: {}".format(
         len(dfg.groupby(["run", "event", "cryo", "flash_id"]))))
 
@@ -234,5 +244,8 @@ if __name__ == "__main__":
     ap.add_argument("--newmap", default=NEWMAP, help="folder with the new-map tables")
     ap.add_argument("--relabel", default=NEWMAP + "/channel_relabel_oldmap_to_newmap.csv")
     ap.add_argument("--outbase", default=OUTBASE, help="output base folder")
+    ap.add_argument("--residual-range", type=float, default=0.,
+                    help="drop tracks with a failed fit or any hit with |residual| >= this (us); "
+                         "0 = off (as v2r3); the run 13660 table used 0.03")
     ap.add_argument("--overwrite", action="store_true")
     main(ap.parse_args())
